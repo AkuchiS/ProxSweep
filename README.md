@@ -35,7 +35,7 @@ Guests that run Docker get their OS packages updated as well — Docker itself i
 
 ### Safety and recovery
 
-- **Snapshot before every change.** Each guest is snapshotted (`proxsweep_YYYYMMDD_HHMMSS`) before it is touched; the last 3 are kept. The log prints the exact rollback command. If a guest can't be snapshotted (bind mounts, storage without snapshots), it is **not updated** and the run reports it. Set `SNAPSHOT_REQUIRED=0` to update such guests anyway, without a way back.
+- **Snapshot before every change.** Each guest is snapshotted (`proxsweep_YYYYMMDD_HHMMSS`) before it is touched; the last 3 are kept. The log prints the exact rollback command. If a guest can't be snapshotted (bind mounts, storage without snapshots), it is **not updated**: no packages, no Docker updates, no container restarts, and the run reports it. Set `SNAPSHOT_REQUIRED=0` to update such guests anyway, without a way back. Not covered by the snapshot: refreshing the guest's package lists during the check, and the opt-in `FIX_ONBOOT=1` Proxmox setting. `SNAPSHOT=0` turns snapshots off entirely.
 - **Restarts when needed.** After a package upgrade the script looks for processes still running deleted (old) libraries, the reboot-required flag, or a newer kernel. LXC containers are restarted and checked; VMs are reported (or restarted with `REBOOT_VMS=1`). The host is never rebooted.
 - **Docker containers come back.** Containers that were running before the update and are stopped afterwards are started again. Unhealthy or restart-looping containers are flagged.
 - **Persistent restart settings are checked.** Running guests without *Start at boot* (`onboot`) and Docker containers without a restart policy (`unless-stopped`/`always`) are flagged, because they stay down after a reboot. `FIX_ONBOOT=1` and `FIX_RESTART_POLICY=1` fix them.
@@ -176,7 +176,7 @@ pve_stack_updater.sh --check     # warns if the old timer is still enabled
 ## Notes
 
 ### Snapshots and bind mounts
-Proxmox can't snapshot a container with a bind mount (for example a NAS share mounted with `mp0: /mnt/...`). ProxSweep skips that guest and reports it, so nothing is changed without a way back. Set `SNAPSHOT_REQUIRED=0` to update it anyway, or tag it `no-auto-update` to leave it out quietly.
+Proxmox can't snapshot a container with a bind mount (for example a NAS share mounted with `mp0: /mnt/...`). ProxSweep skips that guest's updates and reports it, so no update is made without a way back. Set `SNAPSHOT_REQUIRED=0` to update it anyway, or tag it `no-auto-update` to leave it out quietly.
 
 ### Watchtower
 The original `containrrr/watchtower` project is no longer maintained, and older builds fail on newer Docker Engine releases with "client version is too old". The script passes the daemon's API version to Watchtower to avoid that, and reports a real error if Watchtower still fails. You can point `WATCHTOWER_IMAGE` at a maintained fork if you prefer. Compose projects don't use Watchtower at all.

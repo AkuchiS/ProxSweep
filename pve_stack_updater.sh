@@ -549,7 +549,7 @@ wait_guest() {
 
 # ── ONE GUEST ─────────────────────────────────────────────────────────
 process_guest() {
-    local kind=$1 id=$2 name=$3 P="[$2] $3" tool pm docker before pending=0 changed=0 rc
+    local kind=$1 id=$2 name=$3 P="[$2] $3" tool pm docker before pending=0 changed=0 docker_updated=0 rc
     tool=pct; [ "$kind" = vm ] && tool=qm
     SNAPPED=0
     title "$P ($([ "$kind" = ct ] && echo LXC || echo VM))"
@@ -614,6 +614,7 @@ process_guest() {
     if [ "$docker" = 1 ] && [ "$UPDATE_DOCKER" = 1 ] && [ "$lowspace" != 1 ]; then
         if [ "$DRY_RUN" != 1 ]; then take_snapshot "$kind" "$id" "$P" || return; fi
         run_step "$kind" "$id" "$P" "Docker update" "$S_DOCKER_UPDATE"
+        docker_updated=1
     fi
 
     # Anything still running old code after a package upgrade?
@@ -643,7 +644,15 @@ process_guest() {
 
     # Did every Docker container that was running come back?
     if [ "$docker" = 1 ] && [ "$UPDATE_DOCKER" = 1 ]; then
-        run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")"
+        # Starting containers or changing restart policies is a change too: only after a Docker update,
+        # which only runs once the snapshot is taken. Otherwise the check only reports.
+        if [ "${docker_updated:-0}" = 1 ]; then
+            run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")"
+        else
+            run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")
+RESTORE_DOCKER=0
+FIX_RESTART_POLICY=0"
+        fi
     fi
 
     guest_health "$kind" "$id" "$P"
