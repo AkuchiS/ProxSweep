@@ -272,8 +272,12 @@ read -r -d '' S_PKG_CHECK <<'EOF'
 list=""
 case "$PM" in
 apt-get)
-    if [ "$DRY_RUN" != 1 ]; then
-        dpkg --configure -a >/dev/null 2>&1 || echo "PS:WARN dpkg --configure -a reported problems"
+    # Unfinished package installs are only looked at here (read-only). They are finished in the
+    # upgrade step, after the snapshot, because finishing them runs package scripts.
+    repair=0
+    if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+        repair=1
+        echo "PS:WARN dpkg has unfinished package changes; they will be finished after the snapshot"
     fi
     if ! out=$(apt-get -o DPkg::Lock::Timeout="$APT_LOCK_WAIT" update -q 2>&1); then
         printf '%s\n' "$out" | tail -n 5
@@ -282,10 +286,14 @@ apt-get)
     printf '%s\n' "$out" | grep -E '^(W|E):' | head -n 5 | sed 's/^/PS:WARN apt: /'
     printf '%s\n' "$out" | grep -qE '^W: (Failed to fetch|.*signature)|^E: ' && echo "PS:STALEINDEX=1"
     if ! sim=$(apt-get -s "$APT_MODE" 2>&1); then
-        printf '%s\n' "$sim" | tail -n 5
-        echo "PS:ERR apt cannot plan the upgrade (broken packages?)"; exit 1
+        if [ "$repair" != 1 ]; then
+            printf '%s\n' "$sim" | tail -n 5
+            echo "PS:ERR apt cannot plan the upgrade (broken packages?)"; exit 1
+        fi
+        sim=""   # apt cannot plan until the unfinished installs are finished (after the snapshot)
     fi
     list=$(printf '%s\n' "$sim" | awk '/^Inst /{print $2}')
+    [ "$repair" = 1 ] && list=$(printf '%s\nfinish-unfinished-installs' "$list")
     held=$(apt-mark showhold 2>/dev/null | tr '\n' ' ')
     [ -n "$held" ] && echo "PS:WARN held packages are never upgraded: $held"
     ;;
@@ -315,6 +323,7 @@ EOF
 read -r -d '' S_PKG_UPGRADE <<'EOF'
 case "$PM" in
 apt-get)
+    dpkg --configure -a >/dev/null 2>&1 || echo "PS:WARN dpkg --configure -a reported problems"
     out=$(apt-get -y -q -o DPkg::Lock::Timeout="$APT_LOCK_WAIT" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$APT_MODE" 2>&1); rc=$? ;;
 apk)
     out=$(apk upgrade --no-progress 2>&1); rc=$? ;;

@@ -4,6 +4,7 @@ Notable changes to this project. Newest first.
 
 ## [Unreleased]
 - Safer default: a guest that can't be snapshotted is no longer updated (`SNAPSHOT_REQUIRED` now defaults to `1`). The run reports it as an error with how to proceed. Set `SNAPSHOT_REQUIRED=0` for the old behaviour (update without a snapshot).
+- Unfinished package installs inside a guest (`dpkg --configure -a`) are now finished after the snapshot, not during the check, so nothing in a guest changes before its snapshot.
 
 ## [1.2.0] - 2026-11-22
 - Guest health checks: disk use (warning at 85%, error at 95%), swap use (warning at 90%), and processes killed for running out of memory since the last run (counted from the host's container memory counters and remembered between runs). Tagged and skipped containers are checked too. Settings: `HEALTH_CHECKS`, `DISK_WARN_PCT`, `DISK_ERR_PCT`, `SWAP_WARN_PCT`.
