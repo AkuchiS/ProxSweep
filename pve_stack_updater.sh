@@ -66,7 +66,8 @@ CONFIG_FILE="${CONFIG_FILE:-/etc/proxsweep.conf}"
 : "${UPDATE_VMS:=1}"          # update running VMs that have the QEMU guest agent
 : "${APT_MODE:=dist-upgrade}" # dist-upgrade (nothing held back) or upgrade
 : "${SNAPSHOT:=1}"            # snapshot each guest before changing it
-: "${SNAPSHOT_REQUIRED:=0}"   # 1 = skip a guest whose snapshot fails
+: "${SNAPSHOT_REQUIRED:=1}"   # 1 = skip a guest whose snapshot fails (no snapshot, no change);
+                              # 0 = update it anyway, without a way back
 : "${KEEP_SNAPSHOTS:=3}"      # ProxSweep snapshots kept per guest
 : "${RESTART_STALE:=reboot}"  # LXC still running old code after an update:
                               # reboot = restart the container, report = only log it
@@ -516,7 +517,7 @@ take_snapshot() {
         return 0
     fi
     if [ "$SNAPSHOT_REQUIRED" = 1 ]; then
-        err "$P — no snapshot possible ($(tail -n 1 <<<"$out")), so this guest was skipped (SNAPSHOT_REQUIRED=1)"
+        err "$P — no snapshot possible ($(tail -n 1 <<<"$out")), so this guest was NOT updated. Containers with bind mounts, or on storage without snapshots, can't be snapshotted. To update guests like this without a way back, set SNAPSHOT_REQUIRED=0; to stop seeing this, tag the guest no-auto-update"
         return 1
     fi
     warn "$P — no snapshot possible ($(tail -n 1 <<<"$out")), updating without one. Containers with bind mounts, or on storage without snapshots, can't be snapshotted"
