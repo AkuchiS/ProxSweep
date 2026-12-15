@@ -66,7 +66,8 @@ CONFIG_FILE="${CONFIG_FILE:-/etc/proxsweep.conf}"
 : "${UPDATE_VMS:=1}"          # update running VMs that have the QEMU guest agent
 : "${APT_MODE:=dist-upgrade}" # dist-upgrade (nothing held back) or upgrade
 : "${SNAPSHOT:=1}"            # snapshot each guest before changing it
-: "${SNAPSHOT_REQUIRED:=0}"   # 1 = skip a guest whose snapshot fails
+: "${SNAPSHOT_REQUIRED:=1}"   # 1 = skip a guest whose snapshot fails (no snapshot, no change);
+                              # 0 = update it anyway, without a way back
 : "${KEEP_SNAPSHOTS:=3}"      # ProxSweep snapshots kept per guest
 : "${RESTART_STALE:=reboot}"  # LXC still running old code after an update:
                               # reboot = restart the container, report = only log it
@@ -271,8 +272,12 @@ read -r -d '' S_PKG_CHECK <<'EOF'
 list=""
 case "$PM" in
 apt-get)
-    if [ "$DRY_RUN" != 1 ]; then
-        dpkg --configure -a >/dev/null 2>&1 || echo "PS:WARN dpkg --configure -a reported problems"
+    # Unfinished package installs are only looked at here (read-only). They are finished in the
+    # upgrade step, after the snapshot, because finishing them runs package scripts.
+    repair=0
+    if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+        repair=1
+        echo "PS:WARN dpkg has unfinished package changes; they will be finished after the snapshot"
     fi
     if ! out=$(apt-get -o DPkg::Lock::Timeout="$APT_LOCK_WAIT" update -q 2>&1); then
         printf '%s\n' "$out" | tail -n 5
@@ -281,10 +286,14 @@ apt-get)
     printf '%s\n' "$out" | grep -E '^(W|E):' | head -n 5 | sed 's/^/PS:WARN apt: /'
     printf '%s\n' "$out" | grep -qE '^W: (Failed to fetch|.*signature)|^E: ' && echo "PS:STALEINDEX=1"
     if ! sim=$(apt-get -s "$APT_MODE" 2>&1); then
-        printf '%s\n' "$sim" | tail -n 5
-        echo "PS:ERR apt cannot plan the upgrade (broken packages?)"; exit 1
+        if [ "$repair" != 1 ]; then
+            printf '%s\n' "$sim" | tail -n 5
+            echo "PS:ERR apt cannot plan the upgrade (broken packages?)"; exit 1
+        fi
+        sim=""   # apt cannot plan until the unfinished installs are finished (after the snapshot)
     fi
     list=$(printf '%s\n' "$sim" | awk '/^Inst /{print $2}')
+    [ "$repair" = 1 ] && list=$(printf '%s\nfinish-unfinished-installs' "$list")
     held=$(apt-mark showhold 2>/dev/null | tr '\n' ' ')
     [ -n "$held" ] && echo "PS:WARN held packages are never upgraded: $held"
     ;;
@@ -314,6 +323,7 @@ EOF
 read -r -d '' S_PKG_UPGRADE <<'EOF'
 case "$PM" in
 apt-get)
+    dpkg --configure -a >/dev/null 2>&1 || echo "PS:WARN dpkg --configure -a reported problems"
     out=$(apt-get -y -q -o DPkg::Lock::Timeout="$APT_LOCK_WAIT" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$APT_MODE" 2>&1); rc=$? ;;
 apk)
     out=$(apk upgrade --no-progress 2>&1); rc=$? ;;
@@ -516,7 +526,7 @@ take_snapshot() {
         return 0
     fi
     if [ "$SNAPSHOT_REQUIRED" = 1 ]; then
-        err "$P — no snapshot possible ($(tail -n 1 <<<"$out")), so this guest was skipped (SNAPSHOT_REQUIRED=1)"
+        err "$P — no snapshot possible ($(tail -n 1 <<<"$out")), so this guest was NOT updated. Containers with bind mounts, or on storage without snapshots, can't be snapshotted. To update guests like this without a way back, set SNAPSHOT_REQUIRED=0; to stop seeing this, tag the guest no-auto-update"
         return 1
     fi
     warn "$P — no snapshot possible ($(tail -n 1 <<<"$out")), updating without one. Containers with bind mounts, or on storage without snapshots, can't be snapshotted"
@@ -539,7 +549,7 @@ wait_guest() {
 
 # ── ONE GUEST ─────────────────────────────────────────────────────────
 process_guest() {
-    local kind=$1 id=$2 name=$3 P="[$2] $3" tool pm docker before pending=0 changed=0 rc
+    local kind=$1 id=$2 name=$3 P="[$2] $3" tool pm docker before pending=0 changed=0 docker_updated=0 rc
     tool=pct; [ "$kind" = vm ] && tool=qm
     SNAPPED=0
     title "$P ($([ "$kind" = ct ] && echo LXC || echo VM))"
@@ -604,6 +614,7 @@ process_guest() {
     if [ "$docker" = 1 ] && [ "$UPDATE_DOCKER" = 1 ] && [ "$lowspace" != 1 ]; then
         if [ "$DRY_RUN" != 1 ]; then take_snapshot "$kind" "$id" "$P" || return; fi
         run_step "$kind" "$id" "$P" "Docker update" "$S_DOCKER_UPDATE"
+        docker_updated=1
     fi
 
     # Anything still running old code after a package upgrade?
@@ -633,7 +644,15 @@ process_guest() {
 
     # Did every Docker container that was running come back?
     if [ "$docker" = 1 ] && [ "$UPDATE_DOCKER" = 1 ]; then
-        run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")"
+        # Starting containers or changing restart policies is a change too: only after a Docker update,
+        # which only runs once the snapshot is taken. Otherwise the check only reports.
+        if [ "${docker_updated:-0}" = 1 ]; then
+            run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")"
+        else
+            run_step "$kind" "$id" "$P" "Docker check" "$S_DOCKER_VERIFY" "BEFORE=$(q "$before")
+RESTORE_DOCKER=0
+FIX_RESTART_POLICY=0"
+        fi
     fi
 
     guest_health "$kind" "$id" "$P"
